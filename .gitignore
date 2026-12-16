@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# OPcap runtime config / output (written under ~/OPcap)
+/OPcap/
+
+# compiled binary
+OPcap
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

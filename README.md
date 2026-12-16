@@ -1,91 +1,100 @@
-# 🦉 OPcap
+<h1 align="center">🦉 OPcap</h1>
+
+<p align="center"><b>Offline PCAP / PCAPNG Forensic Analyzer</b><br/>
+flows · talkers · DNS/HTTP logs · cleartext creds · TLS SNI/JA3 · scan/beacon/DGA/ARP-spoof · HTTP carving</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-Linux-0a0c10?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Category-OForensics-blue?style=flat-square"/>
-  <img src="https://img.shields.io/badge/License-Source_by_2027-red?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Part%20of-OwlSec%20Toolkit-7b5ea7?style=flat-square"/>
-  <img src="https://img.shields.io/badge/Version-1.0.0-cyan?style=flat-square"/>
+  <img src="https://img.shields.io/badge/Platform-Linux-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Category-OForensics-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/License-GPL--3.0-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Python-3.8%2B-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/OwlSec-Toolkit-0a0a0a?style=flat-square&labelColor=b30000"/>
+  <img src="https://img.shields.io/badge/Version-1.0-0a0a0a?style=flat-square&labelColor=b30000"/>
 </p>
 
-> **OPcap** — Offline PCAP Forensic Analyzer
+<p align="center">
+  <a href="https://github.com/owlsecx/OPcap/releases/tag/v1.0"><b>⬇️ Download v1.0</b></a> ·
+  <a href="https://owlsec.org"><b>owlsec.org</b></a>
+</p>
 
 ---
 
-> ⚠️ **AUTHORISED USE ONLY** — Use only on systems you own or have explicit written permission to test. Unauthorised use is illegal.
-
----
+> ⚠️ **AUTHORISED SECURITY TESTING USE ONLY · OFFLINE & READ-ONLY.** OPcap never
+> captures traffic; it only reads capture files you are permitted to analyse.
 
 ## 📌 Overview
 
-OPcap is an offline, read-only forensic analyzer for pcap and pcapng capture files. Built on the Python standard library, it reconstructs conversations and decodes link, network, transport and application protocols without replaying traffic. Findings are summarised with a weighted risk grade and MITRE ATT&CK references.
+> 🔓 Fully open source (GNU GPL-3.0) · pure Python standard library · no runtime dependencies.
 
----
+OPcap is an offline forensic analyzer for capture files. It carries a
+hand-written reader for classic pcap (LE/BE, µs/ns) and pcapng (SHB / IDB / EPB /
+SPB), link-layer decoders (Ethernet, 802.1Q/QinQ, Linux SLL/SLL2, BSD
+loopback/NULL, raw IPv4/IPv6), network/transport decoders (IPv4, IPv6 +
+extension headers, TCP, UDP, ICMP/ICMPv6, ARP) and application decoders (DNS,
+HTTP, DHCP, FTP, Telnet, SMTP, POP3, IMAP, TLS ClientHello with SNI / ALPN /
+JA3). From that it builds a conversation table, top talkers, a protocol
+hierarchy and DNS/HTTP logs; extracts cleartext credentials; detects port scans,
+host sweeps, beaconing / C2, DGA / DNS tunnelling and ARP spoofing; carves HTTP
+objects; and produces a weighted A+…F risk grade with MITRE ATT&CK tags and TXT /
+MD / JSON / CSV / SARIF export.
+
+## 💭 Why I built this
+
+Opening a capture usually means Wireshark and a lot of clicking, or tshark
+one-liners you half-remember. I wanted a single offline binary that reads the
+file itself (no libpcap, no scapy), answers the triage questions immediately —
+who talked to whom, what creds went in the clear, which TLS SNIs and JA3s, is
+there a beacon or a scan — and grades the capture, so a `.pcap` becomes a report.
 
 ## ✨ Features
 
-- Hand-written pcap/pcapng readers with decoders for IPv4/IPv6, TCP/UDP, DNS, HTTP, TLS and more
-- Conversation table, top talkers, protocol hierarchy and port statistics
-- Cleartext credential extraction from FTP, Telnet, HTTP, POP3, IMAP and SMTP
-- Port-scan, host-sweep, beaconing/C2 and DGA/tunnelling heuristics
-- ARP-spoofing detection and HTTP object carving
-- Weighted A+ to F risk grade with severity filtering and multiple report formats
+- **Readers** — classic pcap (LE/BE, µs/ns) and pcapng, hand-parsed
+- **Link / net / transport** decoders — Ethernet, 802.1Q, SLL, loopback, raw;
+  IPv4/IPv6 (+ext), TCP, UDP, ICMP/ICMPv6, ARP
+- **App decoders** — DNS, HTTP, DHCP, FTP, Telnet, SMTP, POP3, IMAP,
+  TLS ClientHello (SNI / ALPN / **JA3**)
+- **Statistics** — conversations, top talkers, protocol hierarchy, DNS/HTTP logs
+- **Credential extraction** — FTP / Telnet / HTTP Basic & forms / POP3 / IMAP / SMTP AUTH
+- **Detections** — port scan, host sweep, beaconing / C2, DGA / DNS tunnelling, ARP spoofing
+- **HTTP object carving** (Content-Length / chunked)
+- **Grade** — weighted A+…F with MITRE ATT&CK tags and remediation
+- **Exports** — TXT / MD / JSON / CSV / SARIF, `--fail-on` CI gate
+- **Self-test** (`--demo`) synthesises a sample capture
+- Interactive menu-driven TUI and a full non-interactive CLI
 
----
+## 📥 Install
 
-## ⚙️ Requirements
-
-- **Linux**
-- **No Python installation needed** — runs as a standalone executable
-
----
+```bash
+git clone https://github.com/owlsecx/OPcap.git
+cd OPcap
+pip install .          # installs the `OPcap` command
+# or: python3 -m opcap
+```
 
 ## 🚀 Usage
 
 ```bash
-./OPcap -p capture.pcap --flows --dns --http
-./OPcap -p capture.pcapng --modules all --format json -o report.json
-./OPcap --demo --grade
-./OPcap --help
+OPcap                                       # interactive menu
+OPcap --demo                                # synthesise & analyse a sample capture
+OPcap --path capture.pcap                   # full analysis
+OPcap --path capture.pcapng --creds --tls   # creds + TLS focus
+OPcap --path capture.pcap --recon --format sarif -o out.sarif --fail-on high
+OPcap --path capture.pcap --carve --json
 ```
 
----
+## 🗂️ Project layout
+
+A Python package (`opcap/`): `identity_constants`, `colour_design_system`,
+`banner`, `ui_primitives`, `config`, `finding_model`, `capture_reader`,
+`protocol_decoders`, `app_decoders`, `stream_creds`, `report_model`,
+`analysis_engine` (analysis + detection), `grading`, `rendering`, `exports`,
+`demo_synth`, `interactive_modules`, `main_menu`, `cli_non_interactive_mode` and
+`entry_point`.
 
 ## 📦 Part of OwlSec Toolkit
 
-This tool is part of the **OwlSec** suite — a collection of 275+ security and privacy tools.
-
-🔗 [owlsec.org](https://owlsec.org)
-
----
+275+ original security and privacy tools — [owlsec.org](https://owlsec.org).
 
 ## ©️ License
 
-© 2026 Owlsec LLC. All rights reserved — source will be published by 1 January 2027.
-
-*Tools are distributed as pre-built executables until their source is published, by 1 January 2027 at the latest.*
-
----
-
-## 🔍 Verification & Transparency
-
-This tool is a pre-built executable until its source is published. These files let you see exactly what is inside it,
-without the source:
-
-- [`SBOM.cdx.json`](SBOM.cdx.json) — CycloneDX inventory: SHA-256 of this
-  binary, bundled CPython version, and every bundled library with its exact
-  version and license. Feed it to Grype, Trivy or Dependency-Track to audit
-  our dependencies for CVEs yourself.
-- [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) — the full license text
-  of every third-party component, extracted from this binary.
-
-**No telemetry, no analytics, no licence check-in.** This tool does not phone
-home. Verify that claim yourself:
-
-```bash
-sudo strace -f -e trace=network ./OPcap --help   # watch every network call
-firejail --net=none ./OPcap --help               # deny the network entirely
-```
-
-Release signing, GPL compliance and vulnerability reporting:
-[**TRUST.md**](https://github.com/owlsecx/owl-os/blob/main/TRUST.md)
+© 2026 Khaled.s.Haddad / Owlsec LLC — [GNU GPL-3.0](LICENSE).

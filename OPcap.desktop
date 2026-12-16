@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=OPcap
+GenericName=Offline PCAP / PCAPNG Forensic Analyzer
+Comment=Offline PCAP/PCAPNG forensic analyzer — flows, talkers, DNS/HTTP logs, cleartext creds, TLS SNI/JA3, scan/beacon/DGA/ARP-spoof detection, HTTP carving; A–F grade & SARIF
+Exec=x-terminal-emulator -e bash -c "OPcap; echo; read -n1 -r -p 'Press any key to close...'"
+Icon=/usr/share/icons/Owl.png
+Terminal=false
+Categories=OForensics;
+Keywords=OPcap;owlsec;pcap;pcapng;forensics;network;dns;tls;ja3;credentials;
+StartupNotify=true
