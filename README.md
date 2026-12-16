@@ -19,8 +19,7 @@ flows · talkers · DNS/HTTP logs · cleartext creds · TLS SNI/JA3 · scan/beac
 
 ---
 
-> ⚠️ **AUTHORISED SECURITY TESTING USE ONLY · OFFLINE & READ-ONLY.** OPcap never
-> captures traffic; it only reads capture files you are permitted to analyse.
+> ⚠️ **AUTHORISED USE ONLY** — OPcap never captures traffic; it only reads capture files you are permitted to analyse. Unauthorised use is illegal.
 
 ## 📌 Overview
 
@@ -61,6 +60,12 @@ there a beacon or a scan — and grades the capture, so a `.pcap` becomes a repo
 - **Exports** — TXT / MD / JSON / CSV / SARIF, `--fail-on` CI gate
 - **Self-test** (`--demo`) synthesises a sample capture
 - Interactive menu-driven TUI and a full non-interactive CLI
+
+## ⚙️ Requirements
+
+- **Linux**
+- Prebuilt binary: nothing else needed
+- From source: Python 3.8+, standard library only
 
 ## 📥 Install
 
