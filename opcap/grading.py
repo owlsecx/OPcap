@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Dict
+import os
 import subprocess
-import sys
 
 from .colour_design_system import C, color
 from .config import CONFIG, _APP_DIR
@@ -31,35 +31,34 @@ _GRADE_COLOR = {"A+": C.GREEN + C.BOLD, "A": C.GREEN, "B": C.GREEN, "C": C.YELLO
 def grade_color(g: str) -> str:
     return _GRADE_COLOR.get(g, C.WHITE)
 
+# what a module judges; the others say nothing
+_JUDGES = {"creds": "credentials", "plaintext": "plaintext", "recon": "recon", "c2": "c2", "dns": "dns",
+           "tls": "tls", "l2": "l2", "http": "transfer", "carve": "transfer"}
+
 def compute_grade(rep: CaptureReport) -> Dict[str, Any]:
-    # Per-category: start at 100, subtract penalties, floor at 0
+    judged = set(CATEGORIES) if "all" in rep.mods else {_JUDGES[m] for m in rep.mods if m in _JUDGES}
+    counts = {sev: sum(1 for f in rep.findings if f["severity"] == sev) for sev in ("critical", "high", "medium", "low", "info", "pass")}
+    if not judged or not rep.understood:
+        rep.subscores = {}
+        return {"score": None, "grade": "-", "scope": "nothing could be judged" if judged else "no module that judges was chosen", **counts}
+    judged.add("integrity")
     subs: Dict[str, int] = {}
     for cat in CATEGORIES:
-        score = 100
-        for f in rep.findings:
-            if f["category"] == cat and f["severity"] != "pass":
-                score -= _SEV_PENALTY.get(f["severity"], 0)
-        subs[cat] = max(0, min(100, score))
-    total_w = sum(w for _, w in CATEGORIES.values()) or 1
-    overall = sum(subs[c] * CATEGORIES[c][1] for c in CATEGORIES) / total_w
-    letter = _letter(overall)
-    # Caps
-    n_crit = sum(1 for f in rep.findings if f["severity"] == "critical")
-    n_high = sum(1 for f in rep.findings if f["severity"] == "high")
-    if n_crit:
-        order = ["F", "E", "D", "C", "B", "A", "A+"]
-        cap = "E"
-        if order.index(letter) > order.index(cap):
-            letter = cap
-    if n_high >= 4 and letter in ("A+", "A", "B"):
-        letter = "C"
+        if cat in judged:
+            subs[cat] = max(0, 100 - sum(_SEV_PENALTY.get(f["severity"], 0) for f in rep.findings if f["category"] == cat))
+    overall = sum(subs[c] * CATEGORIES[c][1] for c in subs) / sum(CATEGORIES[c][1] for c in subs)
+    # the average of many quiet categories must not hide one bad finding
+    serious = [f["severity"] for f in rep.findings if f["category"] != "integrity"]
+    cap = 55 if "critical" in serious else 65 if serious.count("high") >= 4 else 75 if "high" in serious else 85 if "medium" in serious else 100
+    overall = min(overall, cap)
     rep.subscores = subs
-    return {"score": round(overall, 1), "grade": letter,
-            "critical": n_crit, "high": n_high,
-            "medium": sum(1 for f in rep.findings if f["severity"] == "medium"),
-            "low": sum(1 for f in rep.findings if f["severity"] == "low"),
-            "info": sum(1 for f in rep.findings if f["severity"] == "info"),
-            "pass": sum(1 for f in rep.findings if f["severity"] == "pass")}
+    scope = "" if "all" in rep.mods else "only " + ", ".join(CATEGORIES[c][0] for c in subs)
+    return {"score": round(overall, 1), "grade": _letter(overall), "scope": scope, **counts}
+
+def grade_text(rep: CaptureReport) -> str:
+    g = rep.grade
+    text = "none" if g["score"] is None else f"{g['grade']} ({g['score']}/100)"
+    return text + (f" — {g['scope']}" if g["scope"] else "")
 
 def score_bar(score: float, width: int = 20) -> str:
     filled = int(width * score / 100)
@@ -99,7 +98,7 @@ def offer_save(result: str, default_name: str, ask_first: bool = True) -> None:
             err("No path entered."); return
         custom_p = Path(custom).expanduser()
         if custom_p.suffix and not custom_p.is_dir():
-            _write_file(custom_p, result)
+            _write_asked(custom_p, result)
             return
         base_dir = custom_p
     else:
@@ -108,6 +107,10 @@ def offer_save(result: str, default_name: str, ask_first: bool = True) -> None:
     fname_r = input(color(f"  [»] Filename [{default_name}]: ", C.CYAN)).strip()
     fname   = fname_r if fname_r else default_name
     target  = base_dir / fname
+    _write_asked(target, result)
+
+def _write_asked(target: Path, result: str) -> None:
+    """Never replaces a file without a yes."""
     if target.exists():
         ow = input(color(f"  [!] File exists: {target}. Overwrite? [y/N]: ", C.ORANGE)).strip().lower()
         if ow != "y":
@@ -115,10 +118,16 @@ def offer_save(result: str, default_name: str, ask_first: bool = True) -> None:
             return
     _write_file(target, result)
 
+def write_private(target: Path, text: str) -> None:
+    """Reports can hold passwords: only for the owner."""
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
+        f.write(text)
+
 def _write_file(target: Path, result: str) -> bool:
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(str(result), encoding="utf-8")
+        write_private(target, str(result))
         ok(f"Saved → {color(str(target.resolve()), C.CYAN)}")
         info(f"Size: {target.stat().st_size:,} bytes")
         return True
@@ -134,33 +143,17 @@ def offer_clipboard(result: str) -> None:
     cp = input(color("  [»] Copy to clipboard? [y/N]: ", C.YELLOW)).strip().lower()
     if cp != "y":
         return
-    text = result
-    try:
-        if sys.platform == "darwin":
-            subprocess.run("pbcopy", input=text.encode(), check=True,
-                           capture_output=True, timeout=5)
-        elif sys.platform.startswith("linux"):
-            try:
-                subprocess.run(
-                    ["xclip", "-selection", "clipboard"],
-                    input=text.encode(), check=True, capture_output=True, timeout=5
-                )
-            except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                try:
-                    subprocess.run(
-                        ["xsel", "--clipboard", "--input"],
-                        input=text.encode(), check=True, capture_output=True, timeout=5
-                    )
-                except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                    subprocess.run(
-                        ["wl-copy"],
-                        input=text.encode(), check=True, capture_output=True, timeout=5
-                    )
-        elif sys.platform == "win32":
-            subprocess.run("clip", input=text.encode("utf-16-le"),
-                           check=True, shell=True, capture_output=True, timeout=5)
+    # a packaged program carries its own libraries, which other programs must not load
+    env = {k: v for k, v in os.environ.items() if k != "LD_LIBRARY_PATH"}
+    if "LD_LIBRARY_PATH_ORIG" in env:
+        env["LD_LIBRARY_PATH"] = env.pop("LD_LIBRARY_PATH_ORIG")
+    for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
+        try:
+            # it stays in the background and would keep a pipe open
+            subprocess.run(cmd, input=result.encode("utf-8", "replace"), check=True, timeout=5, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            continue
         ok("Copied to clipboard.")
-    except subprocess.TimeoutExpired:
-        err("Clipboard timed out.")
-    except Exception as e:
-        err(f"Clipboard unavailable: {e}")
+        return
+    err("Clipboard unavailable (need wl-copy, xclip, or xsel).")

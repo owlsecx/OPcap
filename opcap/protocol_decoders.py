@@ -137,6 +137,11 @@ def decode(raw: RawPacket, no: int) -> Packet:
                 p.vlan.append(tci & 0x0FFF)
                 off += 4
                 p.layers.append("vlan")
+            if et == 0x8864 and len(d) >= off + 8:      # PPPoE carries IP
+                kind = struct.unpack("!H", d[off + 6:off + 8])[0]
+                p.layers.append("pppoe-s")
+                et = {0x0021: ETH_IPV4, 0x0057: ETH_IPV6}.get(kind)
+                off += 8
             if et is not None and et <= 1500:  # 802.3 length → LLC
                 p.layers.append("llc"); p.ethertype = et; return p
         elif lt == 113:  # Linux cooked v1
@@ -212,8 +217,9 @@ def _decode_ipv4(p: Packet, d: bytes, off: int) -> None:
     end = off + tot if tot and off + tot <= len(d) else len(d)
     if frag_off or more:
         p.frag = True
+        p.layers.append("ipfrag")
         if frag_off:
-            p.layers.append("ipfrag"); return
+            return
     _decode_l4(p, d[off + ihl:end])
 
 def _decode_ipv6(p: Packet, d: bytes, off: int) -> None:
@@ -231,10 +237,11 @@ def _decode_ipv6(p: Packet, d: bytes, off: int) -> None:
         guard += 1
         if nxt == 44:  # fragment
             p.frag = True
+            p.layers.append("ipfrag")
             fo = struct.unpack("!H", d[cur + 2:cur + 4])[0] >> 3
             nxt = d[cur]; cur += 8
             if fo:
-                p.proto = nxt; p.layers.append("ipv6frag"); return
+                p.proto = nxt; return
             continue
         if nxt in (50, 59):
             break

@@ -3,18 +3,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 import argparse
-import os
+import copy
 import sys
-import traceback
 
 from .identity_constants import __version__
-from .analysis_engine import analyse
+from .analysis_engine import analyse, module_names
 from .capture_reader import CaptureError
-from .colour_design_system import no_color, set_no_color
-from .config import CONFIG, _APP_DIR
+from .colour_design_system import set_no_color
+from .config import CONFIG, CONFIG_PROBLEMS, _APP_DIR
 from .demo_synth import build_demo_pcap
-from .exports import _EXPORTERS, report_to_txt
+from .exports import _EXPORTERS, format_for
 from .finding_model import SEVERITIES, _SEV_RANK
+from .grading import write_private
 from .rendering import render_findings, render_grade, render_meta, render_remediation, render_report
 
 # ═══════════════════════════════════════════════════════════════
@@ -31,6 +31,9 @@ _EPILOG = """examples:
   OPcap -p cap.pcap --min-severity high --fail-on high
   OPcap --demo                                  synthesise + analyse sample
   OPcap --demo --carve --no-mask -o demo.json --format json
+  OPcap -p cap.pcap --carve --carve-dir ./objects -o report.html
+
+exit code: 0 done, 1 error or nothing that could be judged, 2 --fail-on reached or wrong option
 """
 
 _MODULE_FLAGS = {
@@ -44,7 +47,7 @@ def _emit(text: str, out: Optional[str]) -> int:
         try:
             p = Path(out).expanduser()
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
+            write_private(p, text)
             print(f"[+] written {p} ({p.stat().st_size} bytes)", file=sys.stderr)
         except OSError as e:
             print(f"[ERROR] cannot write {out}: {e}", file=sys.stderr)
@@ -70,10 +73,11 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--c2", action="store_true", help="enable beaconing detection")
     parser.add_argument("--plaintext", action="store_true", help="enable plaintext-protocol warnings")
     parser.add_argument("--l2", action="store_true", help="enable ARP / L2 checks")
-    parser.add_argument("--carve", action="store_true", help="carve HTTP objects to ~/OPcap/carved")
+    parser.add_argument("--carve", action="store_true", help="save objects transferred over HTTP to ~/OPcap/carved")
+    parser.add_argument("--carve-dir", metavar="DIR", help="save them here instead")
     parser.add_argument("--modules", metavar="LIST",
                         help="comma-separated modules (all,flows,dns,http,creds,tls,recon,c2,plaintext,l2,carve)")
-    parser.add_argument("--format", choices=list(_EXPORTERS), help="report format for -o")
+    parser.add_argument("--format", choices=list(_EXPORTERS), help="report format (default: by the name of -o)")
     parser.add_argument("--json", action="store_true", help="shortcut for --format json")
     parser.add_argument("-o", "--output", help="write report to file")
     parser.add_argument("--min-severity", metavar="SEV", default="info",
@@ -89,25 +93,35 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--version", action="version", version=f"OPcap {__version__}")
     args = parser.parse_args(argv)
 
+    if not args.path and not args.demo:
+        parser.error("nothing to do: give --path FILE or --demo")
+    for name in ("top", "max_packets"):
+        if getattr(args, name) is not None and getattr(args, name) < 1:
+            parser.error(f"--{name.replace('_', '-')} must be at least 1")
     if args.no_color:
         set_no_color(True)
-        os.environ["NO_COLOR"] = "1"
-    if args.carve:
-        CONFIG["carve_files"] = True
+    if args.carve or args.carve_dir:
+        CONFIG["carve_files"] = args.carve = True
+        CONFIG["carve_dir"] = args.carve_dir or ""
     if args.no_mask:
         CONFIG["mask_secrets"] = False
     if args.mask:
         CONFIG["mask_secrets"] = True
     if args.top:
-        CONFIG["top_n"] = max(1, args.top)
+        CONFIG["top_n"] = args.top
     if args.max_packets:
-        CONFIG["max_packets"] = max(1, args.max_packets)
+        CONFIG["max_packets"] = args.max_packets
+    for problem in CONFIG_PROBLEMS:
+        print(f"[!] {problem}", file=sys.stderr)
 
     # Resolve modules. --carve is a feature flag, not a module filter.
     # Explicit --modules or analysis flags select a subset; otherwise run all.
     mods: List[str] = []
     if args.modules:
-        mods = [m.strip().lower() for m in args.modules.split(",") if m.strip()]
+        try:
+            mods = module_names(args.modules.split(","))
+        except ValueError as e:
+            parser.error(str(e))
     analysis_flags = ("flows", "dns", "http", "creds", "tls", "recon", "c2",
                       "plaintext", "l2")
     for flag in analysis_flags:
@@ -132,13 +146,6 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         except OSError as e:
             print(f"[ERROR] cannot write demo: {e}", file=sys.stderr); return 1
         path = str(out)
-        if args.no_mask is False and not args.mask:
-            # keep default masking unless user asked otherwise
-            pass
-
-    if not path:
-        parser.print_help()
-        return 0
 
     p = Path(path).expanduser()
     if not p.is_file():
@@ -148,20 +155,18 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         rep = analyse(str(p), modules=mods, progress=sys.stderr.isatty() and not args.json)
     except CaptureError as e:
         print(f"[ERROR] {e}", file=sys.stderr); return 1
-    except Exception as e:
-        print(f"[ERROR] unexpected: {e}", file=sys.stderr)
-        if os.environ.get("OPCAP_DEBUG"):
-            traceback.print_exc()
-        return 1
+    except OSError as e:
+        print(f"[ERROR] {e}", file=sys.stderr); return 1
 
-    fmt = "json" if args.json else (args.format or "")
+    fmt = "json" if args.json else args.format or (format_for(args.output) if args.output else "")
+    shown = copy.copy(rep)
+    if fmt:
+        shown.findings = [f for f in rep.findings if _SEV_RANK[f["severity"]] >= _SEV_RANK[args.min_severity]]
     rc = 0
 
     if fmt:
         fn, _ext = _EXPORTERS[fmt]
-        rc = _emit(fn(rep), args.output)
-    elif args.output:
-        rc = _emit(report_to_txt(rep), args.output)
+        rc = _emit(fn(shown), args.output)
     elif args.grade:
         render_meta(rep); render_grade(rep)
         render_findings(rep, show_pass=not args.quiet, min_severity=args.min_severity)
@@ -174,5 +179,8 @@ def cli_main(argv: Optional[List[str]] = None) -> int:
         bad = [f for f in rep.findings if _SEV_RANK.get(f["severity"], 0) >= thr]
         if bad:
             print(f"[FAIL] {len(bad)} finding(s) at or above {args.fail_on}", file=sys.stderr)
-            rc = 2
+            return 2
+    if rep.grade["score"] is None and set(mods) != {"flows"}:
+        print(f"[!] No grade: {rep.grade['scope']}", file=sys.stderr)
+        rc = rc or 1
     return rc

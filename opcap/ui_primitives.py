@@ -65,18 +65,11 @@ def wrap_print(text: str, indent: int = 6, clr: str = C.DIM) -> None:
 
 def ask(prompt: str, default: str = "") -> str:
     suffix = f" [{default}]" if default else ""
-    try:
-        v = input(color(f"  [»] {prompt}{suffix}: ", C.CYAN)).strip()
-    except EOFError:
-        v = ""
-    return v or default
+    return input(color(f"  [»] {prompt}{suffix}: ", C.CYAN)).strip() or default
 
 def confirm(prompt: str, default: bool = False) -> bool:
     d = "Y/n" if default else "y/N"
-    try:
-        v = input(color(f"  [»] {prompt} [{d}]: ", C.YELLOW)).strip().lower()
-    except EOFError:
-        v = ""
+    v = input(color(f"  [»] {prompt} [{d}]: ", C.YELLOW)).strip().lower()
     if not v:
         return default
     return v in ("y", "yes")

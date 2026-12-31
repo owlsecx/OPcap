@@ -24,7 +24,7 @@ def render_meta(rep: CaptureReport) -> None:
         ["Size", human_bytes(m.get("file_size", 0)) + ("  [gzip]" if m.get("compressed") else "")],
         ["Snaplen", str(m.get("snaplen", 0))],
         ["Link types", ", ".join(f"{x['name']}({x['id']})" for x in m.get("linktypes", []))],
-        ["Packets", f"{m.get('packets_decoded', 0):,}  (malformed {m.get('malformed', 0)})"],
+        ["Packets", f"{m.get('packets_decoded', 0):,}  (understood {m.get('packets_understood', 0):,}, malformed {m.get('malformed', 0):,})"],
         ["Flows", f"{m.get('flows', 0):,}"],
         ["Parse time", f"{m.get('parse_seconds', 0)}s"],
     ]
@@ -35,7 +35,7 @@ def render_meta(rep: CaptureReport) -> None:
     table(["Field", "Value"], rows)
     if rep.warnings:
         section("Parse Warnings")
-        for w in rep.warnings[:12]:
+        for w in rep.warnings:
             warn(w)
 
 def render_talkers(rep: CaptureReport, n: Optional[int] = None) -> None:
@@ -66,7 +66,7 @@ def render_flows(rep: CaptureReport, n: Optional[int] = None) -> None:
 
 def render_protocols(rep: CaptureReport) -> None:
     print_header("Protocol Hierarchy (bytes)")
-    total = sum(rep.proto_bytes.values()) or 1
+    total = rep.bytes or 1
     # Prefer interesting layers
     order = ["eth", "vlan", "ip", "ipv6", "arp", "tcp", "udp", "icmp", "icmpv6",
              "dns", "http", "tls", "dhcp", "sll", "sll2"]
@@ -80,7 +80,7 @@ def render_protocols(rep: CaptureReport) -> None:
     for name, b in sorted(rep.proto_bytes.items(), key=lambda kv: -kv[1]):
         if name not in shown:
             rows.append([name, human_bytes(b), f"{100 * b / total:.1f}%"])
-    table(["Layer", "Bytes", "%"], rows[:25])
+    table(["Layer", "Bytes", "% of capture"], rows)
 
 def render_ports(rep: CaptureReport, n: Optional[int] = None) -> None:
     print_header("Port Statistics")
@@ -96,14 +96,11 @@ def render_dns(rep: CaptureReport, n: int = 40) -> None:
     print_header("DNS Query Log")
     if not rep.dns_log:
         info("No DNS messages decoded."); return
-    rows = []
-    for e in rep.dns_log[:n]:
-        if e.get("qr"):
-            continue
-        rows.append([fmt_ts(e["ts"]), e.get("src", ""), e.get("qtype", ""),
-                     e.get("qname", ""), ", ".join(e.get("answers") or [])[:40]])
+    queries = [e for e in rep.dns_log if not e.get("qr")]
+    answers = {(e["dst"], e["qname"], e["qtype"]): ", ".join(e["answers"]) or e["rcode"] for e in rep.dns_log if e.get("qr")}
+    rows = [[fmt_ts(e["ts"]), e["src"], e["qtype"], e["qname"], answers.get((e["src"], e["qname"], e["qtype"]), "(no answer)")] for e in queries[:n]]
     table(["Time", "Client", "Type", "Name", "Answer"], rows)
-    info(f"Showing {len(rows)} of {sum(1 for e in rep.dns_log if not e.get('qr'))} queries")
+    info(f"Showing {len(rows)} of {len(queries)} queries")
 
 def render_http(rep: CaptureReport, n: int = 40) -> None:
     print_header("HTTP Request Log")
@@ -112,10 +109,12 @@ def render_http(rep: CaptureReport, n: int = 40) -> None:
     rows = []
     for e in rep.http_log[:n]:
         rows.append([fmt_ts(e["ts"]), e.get("method", ""),
-                     f"{e.get('host', '')}{e.get('uri', '')}"[:48],
+                     f"{e.get('host', '')}{e.get('uri', '')}",
                      str(e.get("status") or "-"),
                      (e.get("user_agent") or "")[:28]])
     table(["Time", "Method", "URL", "Status", "User-Agent"], rows)
+    if len(rep.http_log) > n:
+        info(f"Showing {n} of {len(rep.http_log)} requests")
 
 def render_tls(rep: CaptureReport, n: int = 30) -> None:
     print_header("TLS ClientHello / SNI / JA3")
@@ -125,7 +124,7 @@ def render_tls(rep: CaptureReport, n: int = 30) -> None:
             continue
         rows.append([fmt_ts(t["ts"]), t.get("src", ""), t.get("dst", ""),
                      t.get("sni") or "-", t.get("version_name", ""),
-                     t.get("ja3_md5", "")[:16],
+                     t.get("ja3_md5", ""),
                      ",".join(t.get("alpn") or [])[:16]])
         if len(rows) >= n:
             break
@@ -152,8 +151,11 @@ def render_carved(rep: CaptureReport) -> None:
         info("No objects carved (enable carve_files in Settings or --carve)."); return
     rows = [[c["sha256"][:16], human_bytes(c["size"]), c["content_type"][:24],
              (c.get("host", "") + c.get("uri", ""))[:40], c["path"]]
-            for c in rep.carved[:40]]
-    table(["SHA256", "Size", "Type", "URL", "Saved As"], rows)
+            for c in rep.carved]
+    table(["SHA256", "Size", "Type", "URL", "Saved As"], rows, max_col=100)
+    for c in rep.carved:
+        if c["note"]:
+            warn(f"{c['path'].rsplit('/', 1)[-1]}: {c['note']}")
 
 def render_findings(rep: CaptureReport, categories: Optional[List[str]] = None,
                     show_pass: bool = True, min_severity: str = "info") -> None:
@@ -184,8 +186,11 @@ def render_grade(rep: CaptureReport) -> None:
     g = rep.grade
     letter = g.get("grade", "?")
     print()
-    print(f"  {color(letter, grade_color(letter) + C.BOLD)}  "
-          f"{score_bar(g.get('score', 0))}  {g.get('score', 0)}/100")
+    if g["score"] is None:
+        warn(f"No grade: {g['scope']}.")
+    else:
+        print(f"  {color(letter, grade_color(letter) + C.BOLD)}  "
+              f"{score_bar(g['score'])}  {g['score']}/100" + (f"  ({g['scope']})" if g["scope"] else ""))
     print()
     print(f"  {color('Critical', C.RED)} {g.get('critical', 0)}   "
           f"{color('High', C.RED)} {g.get('high', 0)}   "
@@ -195,7 +200,10 @@ def render_grade(rep: CaptureReport) -> None:
     print()
     section("Category subscores")
     for cat, (name, w) in CATEGORIES.items():
-        sc = rep.subscores.get(cat, 0)
+        if cat not in rep.subscores:
+            print(f"  │ {name:<24} " + color("not looked at", C.DIM))
+            continue
+        sc = rep.subscores[cat]
         print(f"  │ {name:<24} {score_bar(sc, 12)} {sc:3d}  "
               + color(f"(w={w})", C.DIM))
 
@@ -204,9 +212,9 @@ def render_remediation(rep: CaptureReport) -> None:
     actions = [f for f in rep.findings if f["severity"] in ("critical", "high", "medium") and f.get("fix")]
     actions.sort(key=lambda f: -_SEV_RANK.get(f["severity"], 0))
     if not actions:
-        ok("No urgent remediations — capture looks clean.")
+        ok("No urgent remediations.") if rep.grade["score"] is not None else warn("Nothing was judged.")
         return
-    for i, f in enumerate(actions[:12], 1):
+    for i, f in enumerate(actions, 1):
         print(f"  {color(f'{i}.', C.CYAN)} {sev_label(f['severity'])} {f['title']}")
         wrap_print(f["fix"], indent=8, clr=C.WHITE)
         if f.get("mitre"):

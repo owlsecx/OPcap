@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 import hashlib
+import re
 import struct
 
 from .protocol_decoders import ip4_str, ip6_str, mac_str
@@ -172,10 +173,14 @@ def parse_http_head(data: bytes) -> Optional[Dict[str, Any]]:
         out["version"] = parts[2] if len(parts) > 2 else ""
     return out
 
-def http_body(data: bytes, head: Dict[str, Any]) -> Tuple[bytes, int]:
-    """Extract an HTTP message body (Content-Length or chunked). Returns (body, consumed)."""
+def http_body(data: bytes, head: Dict[str, Any], method: str = "") -> Tuple[bytes, int, bool]:
+    """Body of a message (Content-Length or chunked), bytes used, and whether it is all there.
+    method: of the request a response belongs to."""
     off = head["body_off"]
     h = head["headers"]
+    status = head.get("status", 0)
+    if head.get("kind") == "response" and (method == "HEAD" or status in (204, 304) or 100 <= status < 200):
+        return b"", off, True                   # its Content-Length speaks of a body that is not sent
     if "chunked" in h.get("transfer-encoding", "").lower():
         body = bytearray()
         i = off
@@ -184,23 +189,28 @@ def http_body(data: bytes, head: Dict[str, Any]) -> Tuple[bytes, int]:
             if nl < 0:
                 break
             try:
-                size = int(data[i:nl].split(b";")[0].strip() or b"0", 16)
+                size = int(data[i:nl].split(b";")[0].strip(), 16)
             except ValueError:
                 break
             i = nl + 2
             if size == 0:
-                i += 2
-                break
+                while True:                     # trailer lines up to an empty one
+                    nl = data.find(b"\r\n", i)
+                    if nl < 0:
+                        return bytes(body), len(data), True
+                    empty, i = nl == i, nl + 2
+                    if empty:
+                        return bytes(body), i, True
             body += data[i:i + size]
             i += size + 2
-        return bytes(body), i
-    cl = h.get("content-length", "")
-    if cl.strip().isdigit():
-        n = int(cl.strip())
-        return data[off:off + n], off + n
-    if head.get("kind") == "request" and head.get("method") in ("GET", "HEAD", "DELETE", "OPTIONS"):
-        return b"", off
-    return data[off:], len(data)
+        return bytes(body), len(data), False
+    cl = h.get("content-length", "").split(",")[0].strip()
+    if cl.isdigit():
+        n = int(cl)
+        return data[off:off + n], off + n, len(data) >= off + n
+    if head.get("kind") == "request":
+        return b"", off, True
+    return data[off:], len(data), True
 
 # ── TLS ClientHello / JA3 ──
 _GREASE = {0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a,
@@ -291,11 +301,30 @@ def parse_server_hello(data: bytes) -> Optional[Dict[str, Any]]:
         return None
 
 # Known-malicious / tool JA3 hashes (small public reference set)
+def handshakes(stream: bytes) -> List[bytes]:
+    """Every readable handshake message of one direction as a record of its own. A hello
+    can be spread over several packets and records."""
+    m = re.search(rb"\x16\x03[\x00-\x04]..[\x01\x02]", stream[:65536], re.S)      # STARTTLS begins later
+    if not m:
+        return []
+    i, buf = m.start(), b""
+    while i + 5 <= len(stream) and stream[i] == 0x16:
+        size = struct.unpack("!H", stream[i + 3:i + 5])[0]
+        buf += stream[i + 5:i + 5 + size]
+        i += 5 + size
+    out = []
+    while len(buf) >= 4:
+        size = int.from_bytes(buf[1:4], "big")
+        if len(buf) < 4 + size:
+            break
+        out.append(b"\x16\x03\x01" + struct.pack("!H", min(size + 4, 0xFFFF)) + buf[:4 + size])
+        buf = buf[4 + size:]
+    return out
+
 KNOWN_JA3: Dict[str, str] = {
     "72a589da586844d7f0818ce684948eea": "Metasploit / Meterpreter (reported)",
     "a0e9f5d64349fb13191bc781f81f42e1": "Metasploit (reported)",
     "6734f37431670b3ab4292b8f60f29984": "Trickbot (reported)",
     "51c64c77e60f3980eea90869b68c58a8": "Cobalt Strike default (reported)",
     "e7d705a3286e19ea42f587b344ee6865": "Tor client (reported)",
-    "3b5074b1b5d032e5620f69f9f700ff0e": "python-requests / urllib (generic)",
-}
+    }

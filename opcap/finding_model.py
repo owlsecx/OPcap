@@ -65,6 +65,20 @@ MITRE: Dict[str, str] = {
     "T1029":     "Scheduled Transfer",
 }
 
+def plain(text: Any) -> str:
+    """Names in a capture come from anybody and may hold characters that change the terminal."""
+    return "".join(ch if ch.isprintable() else "?" for ch in str(text))
+
+def harmless(value: Any) -> Any:
+    """The same for everything inside a list or a dictionary"""
+    if isinstance(value, str):
+        return plain(value)
+    if isinstance(value, dict):
+        return {k: harmless(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [harmless(v) for v in value]
+    return value
+
 def finding(category: str, check: str, severity: str, title: str,
             detail: str = "", fix: str = "", evidence: str = "",
             mitre: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -72,7 +86,7 @@ def finding(category: str, check: str, severity: str, title: str,
         severity = "info"
     return {
         "category": category, "check": check, "severity": severity,
-        "title": title, "detail": detail, "fix": fix, "evidence": evidence,
+        "title": plain(title), "detail": plain(detail), "fix": fix, "evidence": plain(evidence),
         "mitre": list(mitre or []),
     }
 

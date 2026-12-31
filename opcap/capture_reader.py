@@ -5,6 +5,7 @@ from typing import Any, Dict, Iterator, List, Tuple
 import gzip
 import io
 import struct
+import zlib
 
 # ═══════════════════════════════════════════════════════════════
 # CAPTURE FILE READER — pcap (classic) & pcapng, hand-parsed
@@ -80,7 +81,7 @@ class CaptureReader:
         with fh:
             try:
                 magic = fh.read(4)
-            except (OSError, EOFError) as e:
+            except (OSError, EOFError, zlib.error) as e:
                 raise CaptureError(f"read error: {e}")
             if len(magic) < 4:
                 raise CaptureError("file too small to be a capture")
@@ -91,11 +92,12 @@ class CaptureReader:
             else:
                 raise CaptureError(f"unrecognised magic {magic.hex()} — not a pcap/pcapng file")
 
-    @staticmethod
-    def _readn(fh: Any, n: int) -> bytes:
+    def _readn(self, fh: Any, n: int) -> bytes:
         try:
             return fh.read(n)
-        except Exception:  # gzip/zlib/IO errors on corrupt input
+        except (OSError, EOFError, zlib.error) as e:        # a damaged gzip or disk
+            self.truncated = True
+            self.warnings.append(f"the file cannot be read further: {e}")
             return b""
 
     # ── classic pcap ──
@@ -245,6 +247,8 @@ class CaptureReader:
                     data = body[4:4 + min(orig, snap)]
                     ts = 0.0
                     iid = 0
+                    if "packets without a time" not in " ".join(self.warnings):
+                        self.warnings.append("the file holds packets without a time")
                 else:
                     if len(body) < 20:
                         self.warnings.append("EPB too short"); continue

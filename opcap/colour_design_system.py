@@ -55,7 +55,8 @@ def _strip_ansi(s: str) -> str:
 
 
 def clear() -> None:
-    os.system("cls" if os.name == "nt" else "clear")
+    if sys.stdout.isatty():
+        print("\033[H\033[2J", end="", flush=True)
 
 
 def pause() -> None:

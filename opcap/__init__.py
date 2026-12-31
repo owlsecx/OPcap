@@ -7,10 +7,10 @@
 # logs; extracts cleartext credentials; detects port scans, host
 # sweeps, beaconing / C2, DGA / DNS tunnelling and ARP spoofing; carves
 # HTTP objects; and produces a weighted A+…F risk grade with MITRE
-# ATT&CK tags and TXT / MD / JSON / CSV / SARIF export. Strictly
+# ATT&CK tags and TXT / MD / JSON / CSV / SARIF / HTML export. Strictly
 # offline & read-only — never captures traffic. Standard library only.
 
-__version__ = "1.0"
+__version__ = "2.0.0"
 __author__  = "khaled.s.haddad"
 __website__ = "owlsec.org"
 __license__ = "GPL-3.0"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .config import CONFIG_PROBLEMS
 import sys
 import time
 
@@ -24,7 +25,7 @@ _MENU_ITEMS = [
     ("7",  C.CYAN,    "TLS / SNI / JA3",     "ClientHello fingerprints & weak suites"),
     ("8",  C.MAGENTA, "Threat Hunting",      "scans, beacons, DGA, ARP spoof"),
     ("9",  C.MAGENTA, "Demo Self-Test",      "synthesise sample pcap & analyse it"),
-    ("10", C.BLUE,    "Export Last Report",  "TXT / MD / JSON / CSV / SARIF"),
+    ("10", C.BLUE,    "Export Last Report",  "TXT / MD / JSON / CSV / SARIF / HTML"),
     ("S",  C.YELLOW,  "Settings",            "thresholds, carve, mask, save dir"),
     ("A",  C.YELLOW,  "About",               "version & grading model"),
     ("X",  C.RED,     "Exit",                ""),
@@ -46,6 +47,10 @@ _DISPATCH = {
 }
 
 def main_menu() -> None:
+    for problem in CONFIG_PROBLEMS:
+        warn(problem)
+    if CONFIG_PROBLEMS:
+        pause()
     while True:
         clear(); banner()
         for key, clr, label, desc in _MENU_ITEMS:
@@ -64,8 +69,6 @@ def main_menu() -> None:
                 fn()
             except KeyboardInterrupt:
                 warn("Operation cancelled.")
-            except EOFError:
-                print()
             pause()
         else:
             err(f"Unknown option '{choice}'.")
