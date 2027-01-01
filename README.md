@@ -19,7 +19,7 @@ flows · talkers · DNS/HTTP logs · cleartext creds · TLS SNI/JA3 · scan/beac
 
 ---
 
-> ⚠️ **AUTHORISED SECURITY TESTING USE ONLY · OFFLINE & READ-ONLY.** OPcap never
+> ⚠️ **AUTHORISED USE ONLY.** OPcap never
 > captures traffic; it only reads capture files you are permitted to analyse.
 
 ## 📌 Overview
